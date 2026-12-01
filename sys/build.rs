@@ -131,7 +131,14 @@ fn main() {
 
     if !whisper_root.exists() {
         std::fs::create_dir_all(&whisper_root).unwrap();
-        fs_extra::dir::copy("./whisper.cpp", &out, &Default::default()).unwrap_or_else(|e| {
+        // The submodule's object store is never built from: copying its read-only pack only to
+        // delete it is wasted IO, and Windows can refuse the delete while the fresh copy is held.
+        let sources: Vec<PathBuf> = std::fs::read_dir("./whisper.cpp")
+            .expect("Failed to list whisper sources")
+            .map(|e| e.expect("Failed to list whisper sources").path())
+            .filter(|p| p.file_name().map_or(true, |n| n != ".git"))
+            .collect();
+        fs_extra::copy_items(&sources, &whisper_root, &Default::default()).unwrap_or_else(|e| {
             panic!(
                 "Failed to copy whisper sources into {}: {}",
                 whisper_root.display(),
@@ -556,14 +563,7 @@ fn apply_patches(root: &std::path::Path, patches: &[PathBuf]) {
         return;
     }
     // A repository of its own: inside an enclosing one, `git apply` skips paths outside the
-    // current directory without an error. The copy's `.git` is the submodule's link, which no
-    // longer resolves from here.
-    let dot_git = root.join(".git");
-    if dot_git.is_dir() {
-        std::fs::remove_dir_all(&dot_git).expect("Failed to remove the copied .git");
-    } else if dot_git.exists() {
-        std::fs::remove_file(&dot_git).expect("Failed to remove the copied .git");
-    }
+    // current directory without an error.
     let git = |args: &[&std::ffi::OsStr]| {
         let status = std::process::Command::new("git")
             .args(args)
